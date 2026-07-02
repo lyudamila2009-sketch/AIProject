@@ -1,0 +1,465 @@
+openapi: "3.0.3"
+
+info:
+  title: Task Management API
+  description: REST API сервис для управления задачами, построенный на FastAPI + Pydantic v2.
+  version: "1.0.0"
+  contact:
+    name: Task Management Team
+
+servers:
+  - url: http://localhost:8000
+    description: Локальный сервер разработки
+
+tags:
+  - name: health
+    description: Проверка работоспособности сервиса
+  - name: tasks
+    description: Операции с общими задачами
+  - name: project-tasks
+    description: Операции с задачами внутри проекта
+
+# =============================================================================
+# ПУТИ
+# =============================================================================
+
+paths:
+
+  # ---------------------------------------------------------------------------
+  # GET / — health check
+  # ---------------------------------------------------------------------------
+  /:
+    get:
+      tags:
+        - health
+      summary: Корень API
+      description: Проверка работоспособности сервиса. Возвращает название, версию и ссылку на документацию.
+      operationId: root
+      responses:
+        "200":
+          description: Сервис работает
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                service: Task Management API
+                version: "1.0.0"
+                status: ok
+                docs: /docs
+
+  # ---------------------------------------------------------------------------
+  # POST /tasks — создать задачу
+  # ---------------------------------------------------------------------------
+  /tasks:
+    post:
+      tags:
+        - tasks
+      summary: Создать задачу
+      description: |
+        Создаёт новую задачу. Поля `id` и `created_at` генерируются на сервере автоматически.
+
+        **Валидация:**
+        - `title` — обязательное, 3–100 символов, не может состоять только из пробелов
+        - `description` — опционально, пробелы по краям обрезаются автоматически
+        - `priority` — обязательное, целое число от 1 до 5
+      operationId: createTask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskCreate"
+            example:
+              title: Написать тесты
+              description: Покрыть unit-тестами все сервисы
+              priority: 3
+      responses:
+        "201":
+          description: Задача успешно создана
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskResponse"
+              example:
+                id: 1
+                title: Написать тесты
+                description: Покрыть unit-тестами все сервисы
+                priority: 3
+                created_at: "2024-05-20T14:30:00+00:00"
+        "422":
+          description: Ошибка валидации входных данных
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationError"
+              example:
+                detail:
+                  - loc: ["body", "title"]
+                    msg: String should have at least 3 characters
+                    type: string_too_short
+                  - loc: ["body", "priority"]
+                    msg: Input should be less than or equal to 5
+                    type: less_than_equal
+
+  # ---------------------------------------------------------------------------
+  # GET /tasks/{task_id} — получить задачу по ID
+  # ---------------------------------------------------------------------------
+  /tasks/{task_id}:
+    get:
+      tags:
+        - tasks
+      summary: Получить задачу по ID
+      description: |
+        Возвращает задачу по её числовому идентификатору.
+
+        - Возвращает **200** и объект задачи, если задача найдена
+        - Возвращает **404**, если задача с таким ID не существует
+        - Возвращает **422**, если `task_id` не является целым числом
+      operationId: getTask
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          description: Уникальный числовой идентификатор задачи
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      responses:
+        "200":
+          description: Задача найдена
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskResponse"
+              example:
+                id: 1
+                title: Написать тесты
+                description: Покрыть unit-тестами все сервисы
+                priority: 3
+                created_at: "2024-05-20T14:30:00+00:00"
+        "404":
+          description: Задача не найдена
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorDetail"
+              example:
+                detail: "Task with id=42 not found"
+        "422":
+          description: Невалидный task_id (не является целым числом)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationError"
+              example:
+                detail:
+                  - loc: ["path", "task_id"]
+                    msg: Input should be a valid integer
+                    type: int_parsing
+
+  # ---------------------------------------------------------------------------
+  # POST /api/v1/projects/{project_id}/tasks — создать задачу в проекте
+  # ---------------------------------------------------------------------------
+  /api/v1/projects/{project_id}/tasks:
+    post:
+      tags:
+        - project-tasks
+      summary: Создать задачу в проекте
+      description: |
+        Создаёт задачу внутри указанного проекта.
+
+        **Валидация:**
+        - `title` — обязательное, 3–100 символов, не может состоять только из пробелов
+        - `description` — опционально, до 1000 символов, пробелы по краям обрезаются
+        - `priority` — обязательное, одно из значений: `low`, `medium`, `high`
+        - `deadline` — опционально, формат `YYYY-MM-DD`
+
+        **Поведение:**
+        - Если `project_id` не существует — возвращает `404`
+        - Поле `id` присваивается хранилищем, не клиентом
+      operationId: createProjectTask
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          description: Уникальный числовой идентификатор проекта
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectTaskCreate"
+            example:
+              title: Настроить CI/CD
+              description: Настроить GitHub Actions для автодеплоя
+              priority: high
+              deadline: "2024-12-31"
+      responses:
+        "201":
+          description: Задача в проекте успешно создана
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectTaskResponse"
+              example:
+                id: 7
+                title: Настроить CI/CD
+                priority: high
+                deadline: "2024-12-31"
+                created_at: "2024-05-20T14:30:00+00:00"
+        "404":
+          description: Проект не найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorDetail"
+              example:
+                detail: Project not found
+        "422":
+          description: Ошибка валидации входных данных
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationError"
+              example:
+                detail:
+                  - loc: ["body", "priority"]
+                    msg: "Input should be 'low', 'medium' or 'high'"
+                    type: enum
+
+# =============================================================================
+# КОМПОНЕНТЫ — схемы данных
+# =============================================================================
+
+components:
+  schemas:
+
+    # -------------------------------------------------------------------------
+    # HealthResponse — ответ health check
+    # -------------------------------------------------------------------------
+    HealthResponse:
+      type: object
+      required:
+        - service
+        - version
+        - status
+        - docs
+      properties:
+        service:
+          type: string
+          description: Название сервиса
+          example: Task Management API
+        version:
+          type: string
+          description: Версия API
+          example: "1.0.0"
+        status:
+          type: string
+          description: Статус сервиса
+          example: ok
+        docs:
+          type: string
+          description: Путь к документации Swagger UI
+          example: /docs
+
+    # -------------------------------------------------------------------------
+    # Enum: Priority
+    # -------------------------------------------------------------------------
+    Priority:
+      type: string
+      enum:
+        - low
+        - medium
+        - high
+      description: |
+        Приоритет задачи:
+        - `low` — низкий
+        - `medium` — средний
+        - `high` — высокий
+      example: medium
+
+    # -------------------------------------------------------------------------
+    # TaskCreate — входные данные (общая задача)
+    # -------------------------------------------------------------------------
+    TaskCreate:
+      type: object
+      required:
+        - title
+        - priority
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 100
+          description: Название задачи (3–100 символов, не может состоять только из пробелов)
+          example: Написать тесты
+        description:
+          type: string
+          nullable: true
+          default: null
+          description: Подробное описание задачи (опционально)
+          example: Покрыть unit-тестами все сервисы
+        priority:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Приоритет задачи от 1 (низкий) до 5 (критический)
+          example: 3
+
+    # -------------------------------------------------------------------------
+    # TaskResponse — ответ (общая задача)
+    # -------------------------------------------------------------------------
+    TaskResponse:
+      type: object
+      required:
+        - id
+        - title
+        - priority
+        - created_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          description: Уникальный идентификатор задачи
+          example: 1
+        title:
+          type: string
+          minLength: 3
+          maxLength: 100
+          description: Название задачи
+          example: Написать тесты
+        description:
+          type: string
+          nullable: true
+          default: null
+          description: Описание задачи
+          example: Покрыть unit-тестами все сервисы
+        priority:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Приоритет задачи (1–5)
+          example: 3
+        created_at:
+          type: string
+          format: date-time
+          description: Дата и время создания задачи в формате ISO 8601
+          example: "2024-05-20T14:30:00+00:00"
+
+    # -------------------------------------------------------------------------
+    # ProjectTaskCreate — входные данные (задача проекта)
+    # -------------------------------------------------------------------------
+    ProjectTaskCreate:
+      type: object
+      required:
+        - title
+        - priority
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 100
+          description: Название задачи (3–100 символов)
+          example: Настроить CI/CD
+        description:
+          type: string
+          nullable: true
+          maxLength: 1000
+          default: null
+          description: Описание задачи (до 1000 символов, опционально)
+          example: Настроить GitHub Actions для автодеплоя
+        priority:
+          $ref: "#/components/schemas/Priority"
+        deadline:
+          type: string
+          format: date
+          nullable: true
+          default: null
+          description: Дедлайн в формате ISO 8601 (YYYY-MM-DD, опционально)
+          example: "2024-12-31"
+
+    # -------------------------------------------------------------------------
+    # ProjectTaskResponse — ответ (задача проекта)
+    # -------------------------------------------------------------------------
+    ProjectTaskResponse:
+      type: object
+      required:
+        - id
+        - title
+        - priority
+        - created_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          description: ID задачи, присвоенный хранилищем
+          example: 7
+        title:
+          type: string
+          description: Название задачи
+          example: Настроить CI/CD
+        priority:
+          $ref: "#/components/schemas/Priority"
+        deadline:
+          type: string
+          format: date
+          nullable: true
+          default: null
+          description: Дедлайн в формате YYYY-MM-DD
+          example: "2024-12-31"
+        created_at:
+          type: string
+          format: date-time
+          description: Дата и время создания задачи в формате ISO 8601
+          example: "2024-05-20T14:30:00+00:00"
+
+    # -------------------------------------------------------------------------
+    # ErrorDetail — ответ с ошибкой (404)
+    # -------------------------------------------------------------------------
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+          description: Текстовое описание ошибки
+          example: Task with id=42 not found
+
+    # -------------------------------------------------------------------------
+    # ValidationError — ответ с ошибкой валидации (422)
+    # -------------------------------------------------------------------------
+    ValidationError:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: array
+          items:
+            type: object
+            required:
+              - loc
+              - msg
+              - type
+            properties:
+              loc:
+                type: array
+                items:
+                  type: string
+                description: Путь к полю с ошибкой
+                example: ["body", "title"]
+              msg:
+                type: string
+                description: Текст ошибки
+                example: String should have at least 3 characters
+              type:
+                type: string
+                description: Машиночитаемый тип ошибки
+                example: string_too_short
